@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分區密度製圖 Dasymetric Mapping</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#0f172a;color:#e2e8f0;line-height:1.55}
+header{padding:22px 16px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.65rem}h1 span{color:#38bdf8;font-size:1rem;display:block;letter-spacing:.06em}
+.sub{color:#94a3b8;margin:6px 0}.wrap{max-width:1080px;margin:auto;padding:12px 16px 28px;display:grid;gap:14px}
+@media(min-width:860px){.wrap{grid-template-columns:320px 1fr}.wide{grid-column:1/-1}}
+.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:16px}h2{margin:0 0 10px;font-size:1.05rem}
+label{display:block;margin:12px 0 4px;color:#cbd5e1;font-size:.92rem}input[type=range]{width:100%;accent-color:#38bdf8}
+.val{color:#38bdf8;font-weight:700}.btns{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+button{background:#0ea5e9;color:#fff;border:0;border-radius:9px;padding:9px 14px;font-size:.95rem;cursor:pointer}button.secondary{background:#334155}button.active{background:#f59e0b;color:#111827;font-weight:700}
+canvas{width:100%;height:auto;background:#020617;border-radius:10px;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.stat{background:#0f172a;border-radius:10px;padding:10px}.stat b{display:block;font-size:1.25rem;color:#38bdf8}.stat small{color:#94a3b8}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{padding:6px 4px;border-bottom:1px solid #334155;text-align:right}th:first-child,td:first-child{text-align:left}
+.legend{display:flex;gap:6px;align-items:center;font-size:.8rem;color:#94a3b8;margin-top:8px}.sw{flex:1;height:12px;border-radius:4px;background:linear-gradient(90deg,#fef3c7,#fbbf24,#f97316,#dc2626,#7f1d1d)}
+.note{color:#94a3b8;font-size:.88rem}footer{max-width:1080px;margin:auto;padding:0 16px 30px;color:#94a3b8;font-size:.85rem}
+.badge{display:inline-block;background:#78350f;color:#fde68a;border-radius:99px;padding:2px 10px;font-size:.8rem}
+</style>
+</head>
+<body>
+<header>
+<h1>分區密度製圖 <span>DASYMETRIC MAPPING</span></h1>
+<p class="sub">把分區圖（choropleth）的人口，依土地利用權重重新分配到真正有人居住的區域，看看密度圖如何改變。 <span class="badge">示範資料非官方統計</span></p>
+</header>
+<main class="wrap">
+<section class="card">
+<h2>🎛️ 土地利用權重</h2>
+<p class="note">權重代表該土地利用每平方公里的相對居住密度。綠地／水體預設為 0（無人居住）。</p>
+<label>🏠 住宅區 <span class="val" id="v-residential">1.00</span></label>
+<input type="range" id="w-residential" min="0" max="2" step="0.05" value="1">
+<label>🏬 商業區 <span class="val" id="v-commercial">0.40</span></label>
+<input type="range" id="w-commercial" min="0" max="2" step="0.05" value="0.4">
+<label>🏭 工業區 <span class="val" id="v-industrial">0.10</span></label>
+<input type="range" id="w-industrial" min="0" max="2" step="0.05" value="0.1">
+<label>🌲 綠地／水體 <span class="val" id="v-green">0.00</span></label>
+<input type="range" id="w-green" min="0" max="2" step="0.05" value="0">
+<div class="btns">
+<button id="btn-choro" class="secondary">分區圖（均勻）</button>
+<button id="btn-dasy" class="active">分區密度圖</button>
+</div>
+<div class="btns"><button id="btn-reset" class="secondary">↺ 重設權重</button></div>
+<p class="note">公式：區域人口 = 行政區人口 ×（面積 × 權重）÷ Σ（面積 × 權重）。以最大餘數法取整，確保總人口<b>一分不差</b>守恆。</p>
+</section>
+<section class="card">
+<h2 id="map-title">🗺️ 分區密度圖（人／km²）</h2>
+<canvas id="map" width="640" height="520"></canvas>
+<div class="legend"><span>低</span><div class="sw"></div><span>高</span><span id="legend-max"></span></div>
+<p class="note" id="map-note"></p>
+</section>
+<section class="card wide">
+<h2>📊 結果</h2>
+<div class="stats">
+<div class="stat"><b id="s-total">–</b><small>重新分配後總人口（應與原始相同）</small></div>
+<div class="stat"><b id="s-orig">–</b><small>原始總人口</small></div>
+<div class="stat"><b id="s-max">–</b><small>最高區域密度 人/km²</small></div>
+<div class="stat"><b id="s-zero">–</b><small>零人口區域數</small></div>
+<div class="stat"><b id="s-share">–</b><small>住宅區承載人口比例</small></div>
+</div>
+</section>
+<section class="card wide">
+<h2>📋 各區域明細（依密度排序）</h2>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>區域</th><th>土地利用</th><th>面積 km²</th><th>分配人口</th><th>密度 人/km²</th><th>原分區密度</th></tr></thead>
+<tbody id="tbody"></tbody></table></div>
+</section>
+<section class="card wide">
+<h2>💡 為什麼要做分區密度製圖？</h2>
+<p class="note">傳統分區圖假設人口在整個行政區內均勻分布，於是湖泊、森林、工業區也被「塗上」人口。分區密度製圖（dasymetric mapping）利用土地利用等輔助資料，把人口只分配到可居住的區域，讓密度熱點更接近真實居住型態。試著把商業區權重拉高、或讓綠地也有少量人口，觀察熱點如何移動——但無論權重怎麼調，總人口永遠守恆。</p>
+</section>
+</main>
+<footer>免責聲明：非營利教育用途，教學示意，示範資料非官方。本站行政區、人口與土地利用皆為合成示範資料，非官方統計，不代表任何真實地區。</footer>
+<script>
+(function(){
+"use strict";
+var LAND_USE={residential:"住宅區",commercial:"商業區",industrial:"工業區",green:"綠地／水體"};
+var DEFAULT_WEIGHTS={residential:1,commercial:0.4,industrial:0.1,green:0};
+// Synthetic districts; zone rects are layout fractions within each district cell.
+function zone(id,name,use,area,x,y,w,h){return{id:id,name:name,landUse:use,areaKm2:area,rect:{x:x,y:y,w:w,h:h}};}
+var DISTRICTS=[
+ {id:"north",name:"北區",population:120000,col:0,row:0,zones:[
+   zone("n1","北區住宅","residential",12,0,0,.62,.55),
+   zone("n2","北區商業","commercial",4,.62,0,.38,.55),
+   zone("n3","北區森林","green",18,0,.55,.7,.45),
+   zone("n4","北區工業","industrial",6,.7,.55,.3,.45)]},
+ {id:"east",name:"東區",population:60000,col:1,row:0,zones:[
+   zone("e1","東區住宅","residential",8,0,0,.5,.6),
+   zone("e2","東區湖泊","green",14,.5,0,.5,.6),
+   zone("e3","東區商業","commercial",3,0,.6,.45,.4),
+   zone("e4","東區綠地","green",10,.45,.6,.55,.4)]},
+ {id:"central",name:"中區",population:180000,col:0,row:1,zones:[
+   zone("c1","中區住宅","residential",10,0,0,.55,.6),
+   zone("c2","中區商業","commercial",6,.55,0,.45,.6),
+   zone("c3","中區公園","green",5,0,.6,.4,.4),
+   zone("c4","中區工業","industrial",5,.4,.6,.6,.4)]},
+ {id:"south",name:"南區",population:90000,col:1,row:1,zones:[
+   zone("s1","南區工業","industrial",12,0,0,.55,.5),
+   zone("s2","南區住宅","residential",9,.55,0,.45,.5),
+   zone("s3","南區農綠地","green",15,0,.5,.6,.5),
+   zone("s4","南區商業","commercial",3,.6,.5,.4,.5)]}
+];
+function districtArea(d){return d.zones.reduce(function(s,z){return s+z.areaKm2;},0);}
+function choroplethDensity(d){var a=districtArea(d);return a>0?d.population/a:0;}
+function totalPopulation(districts){return districts.reduce(function(s,d){return s+d.population;},0);}
+// Weighted areal interpolation with largest-remainder integer rounding:
+// sum of allocated populations equals each district population EXACTLY.
+function redistributeDistrict(d,weights){
+  var scores=d.zones.map(function(z){return z.areaKm2*Math.max(0,weights[z.landUse]||0);});
+  var total=scores.reduce(function(a,b){return a+b;},0);
+  var fallback=false;
+  if(total<=0){fallback=true;scores=d.zones.map(function(z){return z.areaKm2;});total=scores.reduce(function(a,b){return a+b;},0);}
+  var raw=scores.map(function(s){return total>0?d.population*s/total:0;});
+  var alloc=raw.map(function(r){return Math.floor(r);});
+  var remainder=d.population-alloc.reduce(function(a,b){return a+b;},0);
+  var order=d.zones.map(function(z,i){return i;})
+    .filter(function(i){return scores[i]>0;})
+    .sort(function(a,b){return (raw[b]-alloc[b])-(raw[a]-alloc[a]);});
+  for(var k=0;k<remainder&&order.length;k++){alloc[order[k%order.length]]++;}
+  return d.zones.map(function(z,i){
+    return {zoneId:z.id,name:z.name,districtId:d.id,districtName:d.name,landUse:z.landUse,
+      areaKm2:z.areaKm2,weight:weights[z.landUse]||0,population:alloc[i],
+      density:z.areaKm2>0?alloc[i]/z.areaKm2:0,choroplethDensity:choroplethDensity(d),fallback:fallback};
+  });
+}
+function redistribute(districts,weights){
+  var out=[];districts.forEach(function(d){out=out.concat(redistributeDistrict(d,weights));});return out;
+}
+var state={weights:Object.assign({},DEFAULT_WEIGHTS),mode:"dasy",results:[]};
+function fmt(n){return Math.round(n).toLocaleString("en-US");}
+function colorFor(density,max){
+  if(density<=0)return "#164e3a";
+  var t=Math.min(1,Math.sqrt(density/Math.max(1,max)));
+  var stops=[[254,243,199],[251,191,36],[249,115,22],[220,38,38],[127,29,29]];
+  var x=t*(stops.length-1),i=Math.min(stops.length-2,Math.floor(x)),f=x-i;
+  var c=stops[i].map(function(v,j){return Math.round(v+(stops[i+1][j]-v)*f);});
+  return "rgb("+c[0]+","+c[1]+","+c[2]+")";
+}
+function draw(){
+  var cv=document.getElementById("map");if(!cv||!cv.getContext)return;
+  var ctx=null;try{ctx=cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return;
+  var W=cv.width,H=cv.height,pad=14,gap=10;
+  var cw=(W-pad*2-gap)/2,ch=(H-pad*2-gap)/2;
+  ctx.clearRect(0,0,W,H);
+  var byZone={};state.results.forEach(function(r){byZone[r.zoneId]=r;});
+  var max=state.mode==="dasy"
+    ?Math.max.apply(null,state.results.map(function(r){return r.density;}).concat([1]))
+    :Math.max.apply(null,DISTRICTS.map(choroplethDensity).concat([1]));
+  DISTRICTS.forEach(function(d){
+    var ox=pad+d.col*(cw+gap),oy=pad+d.row*(ch+gap);
+    d.zones.forEach(function(z){
+      var r=byZone[z.id];
+      var dens=state.mode==="dasy"?r.density:choroplethDensity(d);
+      ctx.fillStyle=colorFor(dens,max);
+      ctx.fillRect(ox+z.rect.x*cw,oy+z.rect.y*ch,z.rect.w*cw-2,z.rect.h*ch-2);
+      ctx.fillStyle=dens>max*0.35?"#fff":"#1f2937";
+      ctx.font="12px system-ui";ctx.textAlign="center";
+      ctx.fillText(LAND_USE[z.landUse],ox+(z.rect.x+z.rect.w/2)*cw,oy+(z.rect.y+z.rect.h/2)*ch-2);
+      ctx.font="11px system-ui";
+      ctx.fillText(fmt(dens)+"/km²",ox+(z.rect.x+z.rect.w/2)*cw,oy+(z.rect.y+z.rect.h/2)*ch+13);
+    });
+    ctx.strokeStyle="#e2e8f0";ctx.lineWidth=2;ctx.strokeRect(ox,oy,cw,ch);
+    ctx.fillStyle="#fff";ctx.font="bold 15px system-ui";ctx.textAlign="left";
+    ctx.fillText(d.name+"（"+fmt(d.population)+" 人）",ox+8,oy+20);
+  });
+  document.getElementById("legend-max").textContent="最高 "+fmt(max)+" 人/km²";
+}
+function render(){
+  state.results=redistribute(DISTRICTS,state.weights);
+  var total=state.results.reduce(function(s,r){return s+r.population;},0);
+  var orig=totalPopulation(DISTRICTS);
+  var maxD=Math.max.apply(null,state.results.map(function(r){return r.density;}).concat([0]));
+  var zeros=state.results.filter(function(r){return r.population===0;}).length;
+  var resPop=state.results.filter(function(r){return r.landUse==="residential";}).reduce(function(s,r){return s+r.population;},0);
+  document.getElementById("s-total").textContent=fmt(total);
+  document.getElementById("s-orig").textContent=fmt(orig);
+  document.getElementById("s-max").textContent=fmt(maxD);
+  document.getElementById("s-zero").textContent=zeros;
+  document.getElementById("s-share").textContent=total?(resPop/total*100).toFixed(1)+"%":"–";
+  document.getElementById("map-title").textContent=state.mode==="dasy"?"🗺️ 分區密度圖（人／km²）":"🗺️ 傳統分區圖（人／km²，均勻假設）";
+  document.getElementById("map-note").textContent=state.mode==="dasy"
+    ?"人口只落在有權重的土地利用上；綠地／水體（權重 0）密度為 0，熱點集中到住宅區。"
+    :"每個行政區內密度完全均勻——連湖泊與森林都被塗上人口，這正是分區圖的誤導之處。";
+  document.getElementById("btn-dasy").classList.toggle("active",state.mode==="dasy");
+  document.getElementById("btn-choro").classList.toggle("active",state.mode==="choro");
+  var rows=state.results.slice().sort(function(a,b){return b.density-a.density;});
+  document.getElementById("tbody").innerHTML=rows.map(function(r){
+    return "<tr><td>"+r.name+"</td><td>"+LAND_USE[r.landUse]+"</td><td>"+r.areaKm2+"</td><td>"+fmt(r.population)+"</td><td>"+fmt(r.density)+"</td><td>"+fmt(r.choroplethDensity)+"</td></tr>";
+  }).join("");
+  draw();
+}
+["residential","commercial","industrial","green"].forEach(function(k){
+  var el=document.getElementById("w-"+k);
+  el.addEventListener("input",function(){
+    state.weights[k]=parseFloat(el.value);
+    document.getElementById("v-"+k).textContent=state.weights[k].toFixed(2);
+    if(state.mode!=="dasy")state.mode="dasy";
+    render();
+  });
+});
+document.getElementById("btn-dasy").addEventListener("click",function(){state.mode="dasy";render();});
+document.getElementById("btn-choro").addEventListener("click",function(){state.mode="choro";render();});
+document.getElementById("btn-reset").addEventListener("click",function(){
+  state.weights=Object.assign({},DEFAULT_WEIGHTS);
+  Object.keys(DEFAULT_WEIGHTS).forEach(function(k){
+    document.getElementById("w-"+k).value=DEFAULT_WEIGHTS[k];
+    document.getElementById("v-"+k).textContent=DEFAULT_WEIGHTS[k].toFixed(2);
+  });
+  render();
+});
+render();
+window.__app={DISTRICTS:DISTRICTS,DEFAULT_WEIGHTS:DEFAULT_WEIGHTS,LAND_USE:LAND_USE,state:state,
+  redistribute:redistribute,redistributeDistrict:redistributeDistrict,districtArea:districtArea,
+  choroplethDensity:choroplethDensity,totalPopulation:totalPopulation,render:render};
+})();
+</script>
+</body>
+</html>
